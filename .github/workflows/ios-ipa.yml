@@ -1,0 +1,50 @@
+name: Build iPhone IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mobile/bindings/go.mod
+          cache-dependency-path: |
+            go.sum
+            mobile/bindings/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+      - name: Build iPhone app and Go framework
+        run: bash mobile/build.sh ios
+      - name: Package unsigned IPA for personal signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p mobile/.build/ios/package/Payload
+          app=mobile/.build/ios/products/Debug-iphoneos/CageMobile.app
+          test -d "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
+          xcrun lipo -archs "$app/CageMobile" | grep -w arm64
+          ditto "$app" mobile/.build/ios/package/Payload/CageMobile.app
+          cd mobile/.build/ios/package
+          ditto -c -k --keepParent Payload Cage-iOS-unsigned.ipa
+          shasum -a 256 Cage-iOS-unsigned.ipa > SHA256SUMS
+          printf '%s\n' 'Unsigned iPhone device build. Requires your own Apple signing/provisioning before installation. Not a simulator build. Requires iOS 17 or later. Source commit:' "$GITHUB_SHA" > INSTALL.txt
+          printf '%s\n' '### iPhone IPA built' '' 'Download the Cage-iOS-unsigned artifact. The IPA requires personal signing before installing on an iPhone.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cage-iOS-unsigned
+          path: |
+            mobile/.build/ios/package/Cage-iOS-unsigned.ipa
+            mobile/.build/ios/package/SHA256SUMS
+            mobile/.build/ios/package/INSTALL.txt
+          if-no-files-found: error
+          retention-days: 14
